@@ -123,6 +123,13 @@ def ecom_daily_ingest():
     # --- 3. transform: dynamic task mapping, one task instance per country -------------
     @task_group(group_id="transform", tooltip="Fan out per country")
     def transform(countries):  # noqa: ANN001
+        # Airflow can only map over a task's *return_value* XCom, not a custom key such
+        # as stage_partition's "countries" (pushed by multiple_outputs=True). This tiny
+        # task re-publishes the list as its own return value so we can expand over it.
+        @task
+        def list_countries(country_list: list) -> list:
+            return list(country_list or [])
+
         @task(
             max_active_tis_per_dag=4,  # at most 4 country tasks at once (memory bound)
             map_index_template="{{ country_label }}",  # UI shows 'DE' not '2'
@@ -133,7 +140,7 @@ def ecom_daily_ingest():
             get_current_context()["country_label"] = country
             return run(SETTINGS, to_partition(data_interval_start), country)
 
-        return transform_country.expand(country=countries)
+        return transform_country.expand(country=list_countries(countries))
 
     transformed = transform(staged["countries"])
 
