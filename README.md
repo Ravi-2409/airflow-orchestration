@@ -1,3 +1,5 @@
+![03-airflow-orchestration](docs/cover.png)
+
 # Workflow Orchestration with Apache Airflow: E-commerce Daily Pipeline
 
 > **Printable guide:** this README, every learning doc and the interview prep are also bundled as one PDF in [docs/GUIDE.pdf](docs/GUIDE.pdf).
