@@ -8,8 +8,10 @@ backfill next month would then process the wrong day.
 
 from __future__ import annotations
 
+from collections.abc import Iterable, Mapping
 from datetime import date, datetime, timedelta
 from pathlib import Path
+from typing import Any
 
 PARTITION_FMT = "%Y-%m-%d"
 
@@ -45,10 +47,7 @@ def dates_between(start: str, end: str) -> list[str]:
 def partitions_for_interval(start: date | datetime, end: date | datetime) -> list[str]:
     """Daily partitions covered by the half-open interval ``[start, end)``.
 
-    Used by the Dataset-triggered reporting DAG. When several producer runs finish
-    before the consumer starts, Airflow *coalesces* them into one consumer run whose
-    data interval spans all of them, so the consumer must handle a range of days.
-    A zero-length interval (manual trigger) maps to the last complete day.
+    A zero-length interval (e.g. a manual trigger) maps to the last complete day.
     """
     d0 = start.date() if isinstance(start, datetime) else start
     d1 = end.date() if isinstance(end, datetime) else end
@@ -57,6 +56,25 @@ def partitions_for_interval(start: date | datetime, end: date | datetime) -> lis
     if d1 == d0:
         return [(d0 - timedelta(days=1)).strftime(PARTITION_FMT)]
     return [(d0 + timedelta(days=i)).strftime(PARTITION_FMT) for i in range((d1 - d0).days)]
+
+
+def partitions_from_events(
+    extras: Iterable[Mapping[str, Any] | None], fallback: date | datetime | None = None
+) -> list[str]:
+    """Sorted, de-duplicated partitions named by asset events' ``extra["ds"]``.
+
+    Used by the Asset-triggered reporting DAG. In Airflow 3 such runs have no data
+    interval, so the producer attaches ``{"ds": ...}`` to each event. When several
+    producer runs finish before the consumer starts, Airflow *coalesces* their events
+    into one consumer run, so the consumer must handle several days. With no usable
+    event (a manual trigger), fall back to the day before ``fallback``.
+    """
+    days = {to_partition(e["ds"]) for e in extras if e and e.get("ds")}
+    if days:
+        return sorted(days)
+    if fallback is None:
+        raise ValueError("no asset event carried a 'ds' and no fallback date was given")
+    return partitions_for_interval(fallback, fallback)
 
 
 def partition_dir(base: Path, dataset: str, ds: str) -> Path:

@@ -11,9 +11,11 @@ For each daily data interval `[data_interval_start, data_interval_end)`:
 3. **transform** - dynamic task mapping: one mapped task per country;
 4. **quality_gate** - write-audit-publish: block the load if any error check fails;
 5. **load** - idempotent delete+insert of the partition in DuckDB (pool of 1 slot),
-   then emit the `FACT_ORDERS` Dataset event that triggers `ecom_daily_reporting`.
+   then emit the `FACT_ORDERS` Asset event (with the partition in its `extra`) that
+   triggers `ecom_daily_reporting`.
 
-Backfill: `airflow dags backfill -s 2026-01-01 -e 2026-01-14 ecom_daily_ingest`
+Backfill: `airflow backfill create --dag-id ecom_daily_ingest --from-date 2026-01-01
+--to-date 2026-01-14`
 (see docs/03-scheduling-logical-dates-backfills.md).
 """
 
@@ -22,15 +24,15 @@ from __future__ import annotations
 from datetime import timedelta
 
 import pendulum
-from airflow.decorators import dag, task, task_group
-from airflow.exceptions import AirflowFailException
-from airflow.operators.bash import BashOperator
-from airflow.operators.empty import EmptyOperator
-from airflow.operators.python import PythonOperator, get_current_context
-from airflow.sensors.filesystem import FileSensor
-from airflow.utils.task_group import TaskGroup
+from airflow.providers.standard.operators.bash import BashOperator
+from airflow.providers.standard.operators.empty import EmptyOperator
+from airflow.providers.standard.operators.python import PythonOperator
+from airflow.providers.standard.sensors.filesystem import FileSensor
+from airflow.sdk import TaskGroup, dag, get_current_context, task, task_group
+from airflow.sdk.exceptions import AirflowFailException
+from airflow.timetables.interval import CronDataIntervalTimetable
 
-from ecom_airflow.datasets import FACT_ORDERS
+from ecom_airflow.assets import FACT_ORDERS
 from ecom_airflow.defaults import (
     API_POOL,
     DEFAULT_ARGS,
@@ -40,7 +42,7 @@ from ecom_airflow.defaults import (
     runtime_config,
 )
 from ecom_airflow.operators.fx_rates_operator import FxRatesToLandingOperator
-from ecom_pipeline.alerting import dag_failure_callback, sla_miss_callback
+from ecom_pipeline.alerting import dag_failure_callback
 from ecom_pipeline.partitions import to_partition
 
 # NOTE: no heavy imports (pandas, duckdb) and no I/O at module level. The scheduler's
@@ -67,7 +69,9 @@ def _quality_gate(partition: str, ti, **_context) -> dict:  # noqa: ANN001
 @dag(
     dag_id="ecom_daily_ingest",
     description="Orders + payments + FX -> fact_orders (DuckDB), one partition per day",
-    schedule="@daily",
+    # Airflow 3's "@daily" is a CronTriggerTimetable (zero-length data interval). This
+    # DAG processes "yesterday" via data_interval_start, so keep interval semantics.
+    schedule=CronDataIntervalTimetable("@daily", timezone="UTC"),
     start_date=pendulum.datetime(2026, 1, 1, tz="UTC"),
     catchup=False,  # history is loaded deliberately with `airflow dags backfill`
     max_active_runs=3,  # at most 3 days in flight (bounds backfill pressure)
@@ -75,7 +79,6 @@ def _quality_gate(partition: str, ti, **_context) -> dict:  # noqa: ANN001
     dagrun_timeout=timedelta(hours=8),
     default_args=DEFAULT_ARGS,
     on_failure_callback=dag_failure_callback,
-    sla_miss_callback=sla_miss_callback,
     tags=["ecommerce", "ingestion", "producer", "tier-1"],
     doc_md=__doc__,
 )
@@ -152,16 +155,17 @@ def ecom_daily_ingest():
         retries=0,
     )
 
-    # --- 5. load: single-writer pool, SLA, Dataset outlet -----------------------------
+    # --- 5. load: single-writer pool, Asset outlet ------------------------------------
     with TaskGroup(group_id="load") as load:
 
         @task(
             pool=WAREHOUSE_POOL,
-            outlets=[FACT_ORDERS],  # success => DatasetEvent => reporting DAG runs
-            sla=timedelta(hours=4),  # Airflow 2.x only; see docs/06 for Airflow 3
+            outlets=[FACT_ORDERS],  # success => AssetEvent => reporting DAG runs
             execution_timeout=timedelta(minutes=20),
         )
-        def load_partition(country_results, data_interval_start=None, run_id=None) -> dict:  # noqa: ANN001
+        def load_partition(  # noqa: ANN001
+            country_results, data_interval_start=None, run_id=None, outlet_events=None
+        ) -> dict:
             from ecom_pipeline import warehouse
             from ecom_pipeline.transform import read_partition_facts
 
@@ -174,6 +178,10 @@ def ecom_daily_ingest():
                 )
             with warehouse.connect(SETTINGS.warehouse_path) as con:
                 rows = warehouse.load_partition(con, facts, ds, run_id or "manual")
+            # Asset-triggered runs have no data interval in Airflow 3: tell the consumer
+            # which partition changed through the event's extra.
+            if outlet_events is not None:
+                outlet_events[FACT_ORDERS].extra = {"ds": ds, "rows": rows}
             return {"ds": ds, "rows_loaded": rows}
 
         loaded = load_partition(transformed)

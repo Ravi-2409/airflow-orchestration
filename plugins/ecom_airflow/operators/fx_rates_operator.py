@@ -19,8 +19,8 @@ from __future__ import annotations
 from collections.abc import Sequence
 from typing import Any
 
-from airflow.exceptions import AirflowFailException
-from airflow.models.baseoperator import BaseOperator
+from airflow.sdk import BaseOperator
+from airflow.sdk.exceptions import AirflowFailException
 
 from ecom_airflow.hooks.mock_api_hook import MockApiHook
 from ecom_pipeline.api_client import PermanentApiError

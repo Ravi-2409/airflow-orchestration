@@ -1,12 +1,13 @@
 """
 ### ecom_daily_reporting (consumer DAG, data-aware scheduling)
 
-Runs whenever `ecom_daily_ingest` successfully updates the `FACT_ORDERS` Dataset -
+Runs whenever `ecom_daily_ingest` successfully updates the `FACT_ORDERS` Asset -
 no cron, no ExternalTaskSensor, no guessing how long ingestion takes.
 
 * **resolve_partitions** - if several producer runs finished before this DAG started
-  (e.g. during a backfill), Airflow *coalesces* them into ONE consumer run whose data
-  interval spans all of them; we report every day in that span.
+  (e.g. during a backfill), Airflow *coalesces* their events into ONE consumer run.
+  Asset-triggered runs have no data interval in Airflow 3, so the days to report come
+  from the `ds` each producer attached to its event (`triggering_asset_events`).
 * **build_report** - dynamic task mapping over the days (pool: single DuckDB writer).
 * **route_alerts** - `@task.branch`: alert on revenue anomalies, otherwise all-clear.
 * **done** - joins both branches with trigger rule `none_failed_min_one_success`.
@@ -17,22 +18,19 @@ from __future__ import annotations
 from datetime import timedelta
 
 import pendulum
-from airflow.decorators import dag, task
-from airflow.operators.empty import EmptyOperator
-from airflow.operators.python import get_current_context
-from airflow.utils.task_group import TaskGroup
-from airflow.utils.trigger_rule import TriggerRule
+from airflow.providers.standard.operators.empty import EmptyOperator
+from airflow.sdk import TaskGroup, TriggerRule, dag, get_current_context, task
 
-from ecom_airflow.datasets import DAILY_SALES_REPORT, FACT_ORDERS
+from ecom_airflow.assets import DAILY_SALES_REPORT, FACT_ORDERS
 from ecom_airflow.defaults import DEFAULT_ARGS, SETTINGS, WAREHOUSE_POOL, runtime_config
 from ecom_pipeline.alerting import dag_failure_callback
-from ecom_pipeline.partitions import partitions_for_interval
+from ecom_pipeline.partitions import partitions_from_events
 
 
 @dag(
     dag_id="ecom_daily_reporting",
     description="Daily KPI report + anomaly alerting, triggered by fact_orders updates",
-    schedule=[FACT_ORDERS],  # data-aware: run after the Dataset is updated
+    schedule=[FACT_ORDERS],  # data-aware: run after the Asset is updated
     start_date=pendulum.datetime(2026, 1, 1, tz="UTC"),
     catchup=False,
     max_active_runs=1,
@@ -44,9 +42,13 @@ from ecom_pipeline.partitions import partitions_for_interval
 )
 def ecom_daily_reporting():
     @task
-    def resolve_partitions(data_interval_start=None, data_interval_end=None) -> list[str]:  # noqa: ANN001
-        """Days covered by the triggering producer runs (see partitions_for_interval)."""
-        days = partitions_for_interval(data_interval_start, data_interval_end)
+    def resolve_partitions(triggering_asset_events=None, dag_run=None) -> list[str]:  # noqa: ANN001
+        """Days updated by the triggering producer runs (see partitions_from_events)."""
+        extras = [
+            event.extra for events in (triggering_asset_events or {}).values() for event in events
+        ]
+        # Manual trigger (no events): report the last complete day before the run.
+        days = partitions_from_events(extras, fallback=dag_run.run_after if dag_run else None)
         print(f"Reporting on {len(days)} day(s): {days}")
         return days  # a short list of strings: perfect XCom material
 

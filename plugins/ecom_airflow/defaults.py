@@ -22,7 +22,7 @@ DEFAULT_ARGS: dict[str, Any] = {
     "depends_on_past": False,
     "retries": 3,
     "retry_delay": timedelta(minutes=1),
-    "retry_exponential_backoff": True,  # ~1m, 2m, 4m ... with jitter
+    "retry_exponential_backoff": 2.0,  # multiplier: ~1m, 2m, 4m ... with jitter
     "max_retry_delay": timedelta(minutes=15),
     "execution_timeout": timedelta(minutes=30),  # a hung task must not block forever
     "on_failure_callback": task_failure_callback,
@@ -46,7 +46,7 @@ def runtime_config() -> RuntimeConfig:
     level it would run on every DAG-file parse (every 30s per file by default) and
     hammer the database. Locally the Variable comes from ``AIRFLOW_VAR_ECOM_CONFIG``.
     """
-    from airflow.models import Variable
+    from airflow.sdk import Variable
 
-    raw = Variable.get("ecom_config", default_var={}, deserialize_json=True)
+    raw = Variable.get("ecom_config", default={}, deserialize_json=True)
     return RuntimeConfig.from_mapping(raw)

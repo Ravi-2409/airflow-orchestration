@@ -10,7 +10,7 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  AIRFLOW_VERSION: "2.10.5"
+  AIRFLOW_VERSION: "3.4.1"
   PYTHON_VERSION: "3.11"
 
 jobs:
@@ -54,7 +54,7 @@ jobs:
           pip install "pytest>=8,<10"
       - name: Initialise a throwaway SQLite metadata DB
         run: airflow db migrate
-      - name: DAG integrity tests (imports, cycles, default_args, tags, datasets, pools)
+      - name: DAG integrity tests (imports, cycles, default_args, tags, assets, pools)
         run: python -m pytest -q tests/dags
       - name: Show how Airflow itself parses the DAGs
         env:

@@ -4,7 +4,7 @@
 
 > **Printable guide:** this README, every learning doc and the interview prep are also bundled as one PDF in [docs/GUIDE.pdf](docs/GUIDE.pdf).
 
-A teaching-quality, production-minded Apache Airflow 2.x project. It orchestrates the
+A teaching-quality, production-minded Apache Airflow 3 project. It orchestrates the
 nightly data pipeline of **Nimbus Mart**, a fictional online retailer selling in seven
 countries (US, GB, DE, FR, IN, BR, JP). Every night the order system and the payment
 provider export one CSV per day, and an exchange-rate API publishes daily FX rates.
@@ -42,14 +42,14 @@ confidently in an interview.
  ecom_maintenance (@weekly): retention (BashOperator) -> ShortCircuit -> CHECKPOINT
 
  Storage: data/landing (bronze CSV) -> data/staging (Parquet) -> DuckDB mart.*
- Airflow: webserver | scheduler (LocalExecutor) | triggerer | Postgres metadata DB
+ Airflow: api-server | scheduler (LocalExecutor) | dag-processor | triggerer | Postgres
 ```
 
 ## Tech stack
 
 | Tool | Why it is used | Alternatives |
 |---|---|---|
-| Apache Airflow 2.10 | Scheduling, retries, sensors, lineage between DAGs | Dagster, Prefect, Argo |
+| Apache Airflow 3.4 | Scheduling, retries, sensors, lineage between DAGs | Dagster, Prefect, Argo |
 | LocalExecutor | Simplest real executor for one machine | Celery, Kubernetes |
 | Postgres 16 | Airflow metadata DB | MySQL, managed RDS/Cloud SQL |
 | DuckDB | Local single-file warehouse | Postgres, Snowflake, BigQuery |
@@ -145,7 +145,7 @@ make test-dags          # DAG integrity tests inside the Airflow container
 .
 |-- README.md                 this file
 |-- docker-compose.yml        Airflow (LocalExecutor) + Postgres + triggerer + mock API
-|-- Dockerfile                apache/airflow:2.10.5 + our deps, installed with constraints
+|-- Dockerfile                apache/airflow:3.4.1 + our deps, installed with constraints
 |-- Makefile                  setup, data, run, test, lint, up/down, backfill, clean
 |-- requirements*.txt         runtime / dev / Airflow (with constraints instructions)
 |-- pyproject.toml            package metadata, pytest and ruff configuration
@@ -235,8 +235,7 @@ newest `order_date` is older than ~30 hours). `mart.load_audit` records every lo
 - Swap DuckDB for Postgres (add a service + `PostgresHook`) or Snowflake/BigQuery.
 - Make `FileSensor` deferrable, or replace it with an S3 event -> Dataset event.
 - Add dbt models for the gold layer and orchestrate them with Astronomer Cosmos.
-- Attach the partition to Dataset events (`outlet_events` extras, 2.10+).
-- Port to Airflow 3 (`airflow.sdk`, Assets, Deadline Alerts) and compare.
+- Replace the removed 2.x SLA with an Airflow 3 Deadline Alert on `ecom_daily_ingest`.
 - Deploy with the official Helm chart on kind/minikube with KubernetesExecutor.
 - Add OpenLineage and a Great Expectations or Soda check suite.
 

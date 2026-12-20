@@ -68,8 +68,8 @@ list-dags: ## List DAGs and import errors as Airflow sees them
 
 backfill: ## Backfill DAG for START..END: make backfill START=2026-01-01 END=2026-01-14
 	$(COMPOSE) exec airflow-scheduler airflow dags unpause ecom_daily_reporting
-	$(COMPOSE) exec airflow-scheduler airflow dags backfill \
-	  --start-date $(START) --end-date $(END) $(DAG)
+	$(COMPOSE) exec airflow-scheduler airflow backfill create --dag-id $(DAG) \
+	  --from-date $(START) --to-date $(END)
 
 trigger: ## Trigger one manual run of DAG
 	$(COMPOSE) exec airflow-scheduler airflow dags trigger $(DAG)

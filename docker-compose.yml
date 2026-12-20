@@ -1,4 +1,4 @@
-# Local Airflow 2.x stack: LocalExecutor + Postgres metadata DB + mock FX API.
+# Local Airflow 3 stack: LocalExecutor + Postgres metadata DB + mock FX API.
 # Based on the official apache/airflow docker-compose, trimmed for learning.
 #   make up        -> build image, init DB/user/pools, start everything
 #   UI             -> http://localhost:8080  (user/password from .env, default airflow)
@@ -6,7 +6,7 @@
 
 x-airflow-common: &airflow-common
   build: .
-  image: ecom-airflow:2.10.5
+  image: ecom-airflow:3.4.1
   env_file:
     - path: .env
       required: false
@@ -14,13 +14,19 @@ x-airflow-common: &airflow-common
     AIRFLOW__CORE__EXECUTOR: LocalExecutor
     AIRFLOW__DATABASE__SQL_ALCHEMY_CONN: postgresql+psycopg2://airflow:${POSTGRES_PASSWORD:-airflow}@postgres/airflow
     AIRFLOW__CORE__FERNET_KEY: ${AIRFLOW_FERNET_KEY:-}
-    AIRFLOW__WEBSERVER__SECRET_KEY: ${AIRFLOW_WEBSERVER_SECRET_KEY:-changeme}
+    AIRFLOW__API__SECRET_KEY: ${AIRFLOW_API_SECRET_KEY:-changeme}
+    # Airflow 3: workers talk to the Task Execution API instead of the metadata DB.
+    # Every component must share the JWT secret that signs those requests.
+    AIRFLOW__CORE__EXECUTION_API_SERVER_URL: http://airflow-apiserver:8080/execution/
+    AIRFLOW__API_AUTH__JWT_SECRET: ${AIRFLOW_JWT_SECRET:-changeme-jwt-secret}
+    # FAB auth manager keeps username/password logins (`airflow users create`).
+    AIRFLOW__CORE__AUTH_MANAGER: airflow.providers.fab.auth_manager.fab_auth_manager.FabAuthManager
     AIRFLOW__CORE__DAGS_ARE_PAUSED_AT_CREATION: "true"
     AIRFLOW__CORE__LOAD_EXAMPLES: "false"
     AIRFLOW__CORE__PARALLELISM: "16"            # max running tasks per scheduler
     AIRFLOW__CORE__MAX_ACTIVE_TASKS_PER_DAG: "8"
     AIRFLOW__SCHEDULER__ENABLE_HEALTH_CHECK: "true"
-    AIRFLOW__API__AUTH_BACKENDS: airflow.api.auth.backend.basic_auth,airflow.api.auth.backend.session
+    AIRFLOW__FAB__AUTH_BACKENDS: airflow.providers.fab.auth_manager.api.auth.backend.session
     # Make our code importable: business logic in src/, Airflow glue in plugins/.
     PYTHONPATH: /opt/airflow/src:/opt/airflow/plugins
     ECOM_DATA_DIR: /opt/airflow/data
@@ -97,13 +103,15 @@ services:
     user: "0:0"
     restart: "no"
 
-  airflow-webserver:
+  # Airflow 3: the API server serves the React UI, the REST API and the Task
+  # Execution API (it replaces the 2.x webserver).
+  airflow-apiserver:
     <<: *airflow-common
-    command: webserver
+    command: api-server
     ports:
       - "8080:8080"
     healthcheck:
-      test: ["CMD", "curl", "--fail", "http://localhost:8080/health"]
+      test: ["CMD", "curl", "--fail", "http://localhost:8080/api/v2/version"]
       interval: 30s
       timeout: 10s
       retries: 5
@@ -130,6 +138,22 @@ services:
         condition: service_completed_successfully
       mock-api:
         condition: service_healthy
+
+  # Airflow 3: DAG files are always parsed by a separate DAG processor.
+  airflow-dag-processor:
+    <<: *airflow-common
+    command: dag-processor
+    healthcheck:
+      test: ["CMD-SHELL", 'airflow jobs check --job-type DagProcessorJob --hostname "$${HOSTNAME}"']
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 30s
+    restart: always
+    depends_on:
+      <<: *airflow-common-depends-on
+      airflow-init:
+        condition: service_completed_successfully
 
   # Runs deferrable operators/sensors (asyncio triggers). Required for deferrable=True.
   airflow-triggerer:

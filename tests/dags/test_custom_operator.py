@@ -10,7 +10,7 @@ import pytest
 
 pytest.importorskip("airflow")
 
-from airflow.exceptions import AirflowFailException  # noqa: E402
+from airflow.sdk.exceptions import AirflowFailException  # noqa: E402
 
 from ecom_pipeline.mock_api import make_server  # noqa: E402
 

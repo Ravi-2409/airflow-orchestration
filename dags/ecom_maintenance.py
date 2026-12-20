@@ -15,9 +15,10 @@ from datetime import timedelta
 from pathlib import Path
 
 import pendulum
-from airflow.decorators import dag
-from airflow.operators.bash import BashOperator
-from airflow.operators.python import PythonOperator, ShortCircuitOperator
+from airflow.providers.standard.operators.bash import BashOperator
+from airflow.providers.standard.operators.python import PythonOperator, ShortCircuitOperator
+from airflow.sdk import dag
+from airflow.timetables.interval import CronDataIntervalTimetable
 
 from ecom_airflow.defaults import DEFAULT_ARGS, SETTINGS, WAREHOUSE_POOL
 
@@ -35,7 +36,7 @@ def _checkpoint() -> None:
 @dag(
     dag_id="ecom_maintenance",
     description="Weekly retention cleanup and warehouse checkpoint",
-    schedule="@weekly",
+    schedule=CronDataIntervalTimetable("@weekly", timezone="UTC"),  # keep data intervals
     start_date=pendulum.datetime(2026, 1, 1, tz="UTC"),
     catchup=False,
     max_active_runs=1,

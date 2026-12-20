@@ -27,4 +27,4 @@ os.environ.setdefault("AIRFLOW_VAR_ECOM_CONFIG", '{"max_reject_ratio": 0.05}')
 def dagbag():
     from airflow.models import DagBag
 
-    return DagBag(dag_folder=str(DAGS_DIR), include_examples=False)
+    return DagBag(dag_folder=str(DAGS_DIR))

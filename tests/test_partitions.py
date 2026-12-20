@@ -8,6 +8,7 @@ from ecom_pipeline.partitions import (
     dates_between,
     partition_dir,
     partitions_for_interval,
+    partitions_from_events,
     to_partition,
 )
 
@@ -59,3 +60,15 @@ def test_paths_are_hive_style():
     base = Path("/lake")
     assert partition_dir(base, "orders", "2026-01-03") == Path("/lake/orders/dt=2026-01-03")
     assert country_file(base, "fact", "2026-01-03", "de").name == "country=DE.parquet"
+
+
+def test_partitions_from_events_dedupes_and_sorts():
+    extras = [{"ds": "2026-01-05"}, {"ds": "2026-01-03"}, {"ds": "2026-01-05"}, None, {}]
+    assert partitions_from_events(extras) == ["2026-01-03", "2026-01-05"]
+
+
+def test_partitions_from_events_falls_back_to_previous_day():
+    moment = datetime(2026, 1, 6, 0, 5)
+    assert partitions_from_events([], fallback=moment) == ["2026-01-05"]
+    with pytest.raises(ValueError):
+        partitions_from_events([{}])

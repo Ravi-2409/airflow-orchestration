@@ -13,7 +13,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from airflow.hooks.base import BaseHook
+from airflow.sdk import BaseHook
 
 from ecom_pipeline.api_client import FxApiClient
 

@@ -1,7 +1,7 @@
 """DAG integrity tests: the cheapest, highest-value tests for any Airflow repo.
 
 They catch, before deploy: import errors (a broken DAG silently disappears from the
-UI), cycles, missing retries/owners/tags, wrong Dataset wiring, unknown task ids in
+UI), cycles, missing retries/owners/tags, wrong Asset wiring, unknown task ids in
 branches, and slow parsing caused by top-level code.
 """
 
@@ -76,23 +76,27 @@ def test_ingest_structure(dagbag):
 
 
 def test_transform_is_dynamically_mapped(dagbag):
-    from airflow.models.mappedoperator import MappedOperator
+    from airflow.sdk.definitions.mappedoperator import MappedOperator
 
     task = dagbag.get_dag("ecom_daily_ingest").get_task("transform.transform_country")
     assert isinstance(task, MappedOperator)
 
 
-def test_dataset_wiring_between_producer_and_consumer(dagbag):
-    from ecom_airflow.datasets import FACT_ORDERS
+def test_asset_wiring_between_producer_and_consumer(dagbag):
+    from ecom_airflow.assets import FACT_ORDERS
 
     load = dagbag.get_dag("ecom_daily_ingest").get_task("load.load_partition")
     assert FACT_ORDERS in load.outlets
-    triggers = dagbag.get_dag("ecom_daily_reporting").dataset_triggers  # schedule=[...]
-    if hasattr(triggers, "iter_datasets"):  # Airflow >= 2.9: a DatasetAll condition
-        uris = {uri for uri, _ in triggers.iter_datasets()}
-    else:  # older 2.x: a plain list of Dataset objects
-        uris = {d.uri for d in triggers}
+    condition = dagbag.get_dag("ecom_daily_reporting").timetable.asset_condition  # AssetAll
+    uris = {asset.uri for asset in condition.objects}
     assert FACT_ORDERS.uri in uris
+
+
+def test_ingest_keeps_daily_data_intervals(dagbag):
+    from airflow.timetables.interval import CronDataIntervalTimetable
+
+    timetable = dagbag.get_dag("ecom_daily_ingest").timetable
+    assert isinstance(timetable, CronDataIntervalTimetable), "partitions need an interval"
 
 
 def test_branch_targets_exist_and_join_rule(dagbag):

@@ -1,4 +1,4 @@
-"""Airflow-specific glue: custom hook, custom operator, shared defaults and Datasets.
+"""Airflow-specific glue: custom hook, custom operator, shared defaults and Assets.
 
 This directory is mounted at ``/opt/airflow/plugins``, which Airflow puts on
 ``sys.path``. Code here *may* import Airflow; the business logic it calls lives in
