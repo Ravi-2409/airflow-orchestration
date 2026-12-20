@@ -1,0 +1,151 @@
+# Local Airflow 2.x stack: LocalExecutor + Postgres metadata DB + mock FX API.
+# Based on the official apache/airflow docker-compose, trimmed for learning.
+#   make up        -> build image, init DB/user/pools, start everything
+#   UI             -> http://localhost:8080  (user/password from .env, default airflow)
+# NOT for production: see docs/07 for MWAA / Cloud Composer / Astronomer / Helm.
+
+x-airflow-common: &airflow-common
+  build: .
+  image: ecom-airflow:2.10.5
+  env_file:
+    - path: .env
+      required: false
+  environment: &airflow-common-env
+    AIRFLOW__CORE__EXECUTOR: LocalExecutor
+    AIRFLOW__DATABASE__SQL_ALCHEMY_CONN: postgresql+psycopg2://airflow:${POSTGRES_PASSWORD:-airflow}@postgres/airflow
+    AIRFLOW__CORE__FERNET_KEY: ${AIRFLOW_FERNET_KEY:-}
+    AIRFLOW__WEBSERVER__SECRET_KEY: ${AIRFLOW_WEBSERVER_SECRET_KEY:-changeme}
+    AIRFLOW__CORE__DAGS_ARE_PAUSED_AT_CREATION: "true"
+    AIRFLOW__CORE__LOAD_EXAMPLES: "false"
+    AIRFLOW__CORE__PARALLELISM: "16"            # max running tasks per scheduler
+    AIRFLOW__CORE__MAX_ACTIVE_TASKS_PER_DAG: "8"
+    AIRFLOW__SCHEDULER__ENABLE_HEALTH_CHECK: "true"
+    AIRFLOW__API__AUTH_BACKENDS: airflow.api.auth.backend.basic_auth,airflow.api.auth.backend.session
+    # Make our code importable: business logic in src/, Airflow glue in plugins/.
+    PYTHONPATH: /opt/airflow/src:/opt/airflow/plugins
+    ECOM_DATA_DIR: /opt/airflow/data
+    ECOM_WAREHOUSE_PATH: /opt/airflow/data/warehouse/ecom.duckdb
+    ECOM_ALERT_WEBHOOK_URL: ${ECOM_ALERT_WEBHOOK_URL:-}
+    # Connections and Variables as environment variables (never stored in the DB,
+    # not visible in the UI list). In production, use a secrets backend instead.
+    AIRFLOW_CONN_ECOM_MOCK_API: ${AIRFLOW_CONN_ECOM_MOCK_API:-http://mock-api:8000}
+    AIRFLOW_CONN_FS_ECOM_LANDING: '{"conn_type": "fs", "extra": {"path": "/opt/airflow/data/landing"}}'
+    AIRFLOW_VAR_ECOM_CONFIG: '{"max_reject_ratio": 0.05, "anomaly_threshold": 0.4, "retention_days": 30}'
+  volumes:
+    - ./dags:/opt/airflow/dags
+    - ./plugins:/opt/airflow/plugins
+    - ./src:/opt/airflow/src
+    - ./data:/opt/airflow/data
+    - ./logs:/opt/airflow/logs
+    - ./tests:/opt/airflow/tests
+  user: "${AIRFLOW_UID:-50000}:0"
+  depends_on: &airflow-common-depends-on
+    postgres:
+      condition: service_healthy
+
+services:
+  postgres:
+    image: postgres:16
+    environment:
+      POSTGRES_USER: airflow
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-airflow}
+      POSTGRES_DB: airflow
+    volumes:
+      - postgres-db:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "airflow"]
+      interval: 10s
+      retries: 5
+      start_period: 5s
+    restart: always
+
+  mock-api:
+    image: python:3.11-slim
+    command: ["python", "-m", "ecom_pipeline.mock_api", "--port", "8000"]
+    environment:
+      PYTHONPATH: /app/src
+      MOCK_API_FAILURE_RATE: ${MOCK_API_FAILURE_RATE:-0.0}
+    volumes:
+      - ./src:/app/src:ro
+    ports:
+      - "8000:8000"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health')"]
+      interval: 10s
+      retries: 5
+    restart: always
+    # ecom_pipeline.mock_api only uses the standard library, so a slim image works.
+
+  airflow-init:
+    <<: *airflow-common
+    entrypoint: /bin/bash
+    # One-shot: migrate the metadata DB, create the admin user, create pools.
+    command:
+      - -c
+      - |
+        set -euo pipefail
+        mkdir -p /opt/airflow/logs /opt/airflow/data/landing /opt/airflow/data/warehouse
+        airflow db migrate
+        airflow users create \
+          --username "$${_AIRFLOW_WWW_USER_USERNAME:-airflow}" \
+          --password "$${_AIRFLOW_WWW_USER_PASSWORD:-airflow}" \
+          --firstname Admin --lastname User --role Admin --email admin@example.com || true
+        airflow pools set duckdb_warehouse 1 "DuckDB allows one writer process at a time"
+        airflow pools set mock_api 2 "Limit concurrent calls to the FX API"
+        chown -R "${AIRFLOW_UID:-50000}:0" /opt/airflow/logs /opt/airflow/data
+        echo "airflow-init done"
+    user: "0:0"
+    restart: "no"
+
+  airflow-webserver:
+    <<: *airflow-common
+    command: webserver
+    ports:
+      - "8080:8080"
+    healthcheck:
+      test: ["CMD", "curl", "--fail", "http://localhost:8080/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 30s
+    restart: always
+    depends_on:
+      <<: *airflow-common-depends-on
+      airflow-init:
+        condition: service_completed_successfully
+
+  airflow-scheduler:
+    <<: *airflow-common
+    command: scheduler
+    healthcheck:
+      test: ["CMD", "curl", "--fail", "http://localhost:8974/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 30s
+    restart: always
+    depends_on:
+      <<: *airflow-common-depends-on
+      airflow-init:
+        condition: service_completed_successfully
+      mock-api:
+        condition: service_healthy
+
+  # Runs deferrable operators/sensors (asyncio triggers). Required for deferrable=True.
+  airflow-triggerer:
+    <<: *airflow-common
+    command: triggerer
+    healthcheck:
+      test: ["CMD-SHELL", 'airflow jobs check --job-type TriggererJob --hostname "$${HOSTNAME}"']
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 30s
+    restart: always
+    depends_on:
+      <<: *airflow-common-depends-on
+      airflow-init:
+        condition: service_completed_successfully
+
+volumes:
+  postgres-db:

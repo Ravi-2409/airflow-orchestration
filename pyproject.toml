@@ -1,0 +1,46 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "ecom-pipeline"
+version = "1.0.0"
+description = "Workflow orchestration with Apache Airflow: e-commerce daily pipeline"
+readme = "README.md"
+license = { text = "MIT" }
+requires-python = ">=3.10"
+dependencies = [
+    "pandas>=2.1,<4",
+    "duckdb>=1.0,<3",
+]
+
+[project.scripts]
+ecom-pipeline = "ecom_pipeline.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src", "plugins"]
+addopts = "-ra"
+filterwarnings = ["ignore::DeprecationWarning"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py310"
+src = ["src", "plugins", "dags", "tests", "scripts"]
+# Docs contain illustrative snippets aligned for reading, not lint-clean modules.
+extend-exclude = ["docs", "*.md"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "S", "BLE", "N"]
+# S101 asserts in tests; S608 SQL built only from constant column lists;
+# S311 `random` is fine for generating mock data (not for secrets!).
+ignore = ["S101", "S608", "S311"]
+
+[tool.ruff.lint.isort]
+known-first-party = ["ecom_pipeline", "ecom_airflow"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["S", "B", "N"]

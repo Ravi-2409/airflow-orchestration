@@ -1,0 +1,5 @@
+# Airflow's plugin manager imports every .py file in the plugins folder looking for
+# AirflowPlugin subclasses. ecom_airflow defines none: it is a normal package that is
+# importable because the plugins folder is on sys.path. Ignoring it here avoids
+# loading each module a second time under a bare name (e.g. "defaults").
+ecom_airflow

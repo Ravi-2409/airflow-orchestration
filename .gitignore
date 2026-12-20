@@ -1,0 +1,38 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.eggs/
+build/
+dist/
+.venv/
+venv/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+htmlcov/
+
+# Environment / secrets
+.env
+*.pem
+
+# Pipeline outputs (regenerate with `make data run`)
+data/*
+!data/.gitkeep
+*.duckdb
+*.duckdb.wal
+
+# Airflow runtime
+logs/
+airflow.cfg
+airflow.db
+webserver_config.py
+standalone_admin_password.txt
+airflow-webserver*.pid
+
+# IDE / OS
+.idea/
+.vscode/
+*.swp
+.DS_Store

@@ -1,0 +1,10 @@
+# Airflow is installed separately, ALWAYS with the official constraints file, which
+# pins every transitive dependency to a combination the Airflow team tested:
+#
+#   AIRFLOW_VERSION=2.10.5
+#   PYTHON_VERSION=3.11
+#   pip install -r requirements-airflow.txt \
+#     --constraint "https://raw.githubusercontent.com/apache/airflow/constraints-${AIRFLOW_VERSION}/constraints-${PYTHON_VERSION}.txt"
+#
+# Used by CI for the DAG-integrity tests. Not needed for the unit tests or `make run`.
+apache-airflow==2.10.5

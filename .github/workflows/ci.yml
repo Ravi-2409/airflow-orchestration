@@ -1,0 +1,65 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  AIRFLOW_VERSION: "2.10.5"
+  PYTHON_VERSION: "3.11"
+
+jobs:
+  lint-and-unit-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+      - name: Install (no Airflow - business logic must not need it)
+        run: pip install -r requirements-dev.txt
+      - name: Lint
+        run: |
+          ruff check .
+          ruff format --check .
+      - name: Unit, integration and static DAG tests
+        # tests/dags/* call pytest.importorskip("airflow") and are skipped here.
+        run: python -m pytest -q
+
+  dag-integrity:
+    runs-on: ubuntu-latest
+    needs: lint-and-unit-tests
+    env:
+      AIRFLOW_HOME: ${{ github.workspace }}/.airflow
+      AIRFLOW__CORE__LOAD_EXAMPLES: "false"
+      AIRFLOW__CORE__UNIT_TEST_MODE: "true"
+      PYTHONPATH: src:plugins
+      ECOM_DATA_DIR: /tmp/ecom-data
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+      - name: Install Airflow with the official constraints file
+        run: |
+          CONSTRAINTS="https://raw.githubusercontent.com/apache/airflow/constraints-${AIRFLOW_VERSION}/constraints-${PYTHON_VERSION}.txt"
+          pip install -r requirements-airflow.txt -r requirements.txt --constraint "$CONSTRAINTS"
+          pip install "pytest>=8,<10"
+      - name: Initialise a throwaway SQLite metadata DB
+        run: airflow db migrate
+      - name: DAG integrity tests (imports, cycles, default_args, tags, datasets, pools)
+        run: python -m pytest -q tests/dags
+      - name: Show how Airflow itself parses the DAGs
+        env:
+          AIRFLOW__CORE__DAGS_FOLDER: ${{ github.workspace }}/dags
+          AIRFLOW__CORE__PLUGINS_FOLDER: ${{ github.workspace }}/plugins
+        run: |
+          airflow dags list
+          airflow dags list-import-errors

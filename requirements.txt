@@ -1,0 +1,4 @@
+# Runtime dependencies of the ecom_pipeline package (also installed into the Airflow
+# image by the Dockerfile; versions must stay compatible with Airflow's constraints).
+pandas>=2.1,<4
+duckdb>=1.0,<3
